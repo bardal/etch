@@ -924,6 +924,39 @@
            they clear the readouts and the property bar without knowing how
            tall either of those happens to be. Off on a mouse, where the top
            bar is a fine place for them. */
+        /* Earlier pictures, along the bottom of the canvas. Slid out of sight
+           rather than hidden, so it comes up rather than appearing. */
+        .filmstrip {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 25;
+            display: flex;
+            gap: 8px;
+            padding: 8px;
+            overflow-x: auto;
+            background: rgba(26,26,30,0.92);
+            border-top: 1px solid rgba(255,255,255,0.08);
+            transform: translateY(100%);
+            transition: transform 0.18s ease;
+            pointer-events: none;
+        }
+        .filmstrip.open { transform: none; pointer-events: auto; }
+        .filmstrip button {
+            flex: none;
+            height: 72px;
+            padding: 0;
+            border: 2px solid transparent;
+            border-radius: 6px;
+            background: #1a1a1e;
+            overflow: hidden;
+            cursor: pointer;
+        }
+        .filmstrip button:hover { border-color: rgba(255,255,255,0.35); }
+        .filmstrip button.current { border-color: #3b8eed; cursor: default; }
+        .filmstrip img { display: block; height: 100%; }
+
         .float-actions {
             display: none;
             position: absolute;
@@ -2104,6 +2137,7 @@
                     <button type="button" id="floatZoom" class="float-btn float-zoom" hidden
                             title="Fit the picture on screen">100%</button>
                 </div>
+                <div id="filmstrip" class="filmstrip" aria-label="Earlier images"></div>
                 <div class="loading" id="loading">Processing image...</div>
             </div>
 
@@ -2780,8 +2814,22 @@
 
         // The picture in hand as a list entry, or null when there is nothing.
         async function currentEntry() {
-            if (!img && !shapes.length) return null;
-            return { image: img ? await dbGet('image') : null, doc: sessionRecord() };
+            if (!img && !hasAnnotations()) return null;
+            return { image: img ? await dbGet('image') : null, doc: sessionRecord(), thumb: thumbnail() };
+        }
+
+        // The picture as it was left, drawing and all, small enough that ten
+        // of them cost nothing to keep beside the photos themselves.
+        function thumbnail() {
+            const h = 144;
+            const w = Math.max(1, Math.round(canvas.width * h / canvas.height));
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            const g = c.getContext('2d');
+            g.fillStyle = '#1a1a1e';
+            g.fillRect(0, 0, w, h);
+            withCleanCanvas(() => g.drawImage(canvas, 0, 0, w, h));
+            return c.toDataURL('image/jpeg', 0.7);
         }
 
         async function rememberCurrent() {
@@ -2796,7 +2844,9 @@
             }
         }
 
-        // 1 steps back to the picture before this one, -1 forward again.
+        // 1 steps back to the picture before this one, -1 forward again, and
+        // further steps go further round: the picture in hand and the list are
+        // one ring, turned until the one wanted is in hand.
         async function cycleHistory(step) {
             if (cycling) return;
             cycling = true;
@@ -2806,9 +2856,14 @@
                 cancelGestureInProgress();
                 clearTimeout(saveTimer);
                 const current = await currentEntry();
-                const entry = step > 0 ? history.shift() : history.pop();
-                if (current) step > 0 ? history.push(current) : history.unshift(current);
-                await putHistory(history);
+                const ring = current ? [current, ...history] : history;
+                // With nothing in hand the ring starts at the newest entry, so
+                // a step back reaches it with one fewer turn.
+                const turns = current || step < 0 ? step : step - 1;
+                const k = ((turns % ring.length) + ring.length) % ring.length;
+                const turned = ring.slice(k).concat(ring.slice(0, k));
+                const entry = turned[0];
+                await putHistory(turned.slice(1));
                 if (entry.image) await dbPut('image', entry.image);
                 else await dbDelete('image');
                 await dbPut('doc', entry.doc);
@@ -2822,11 +2877,74 @@
                 editUndoBefore = null;
                 await restoreSession(step > 0 ? 'Previous image' : 'Next image');
                 if (tool === 'crop') startCropMode();
+                if (filmstrip.classList.contains('open')) renderFilmstrip();
             } catch (err) {
                 console.error('Could not switch image:', err);
             } finally {
                 cycling = false;
             }
+        }
+
+        const filmstrip = document.getElementById('filmstrip');
+        let filmstripUrls = [];
+
+        // The picture in hand first, then the list newest first - the order a
+        // step back goes in, so the nth thumbnail is n steps away.
+        async function renderFilmstrip() {
+            const history = (await dbGet('history')) || [];
+            filmstripUrls.forEach(URL.revokeObjectURL);
+            filmstripUrls = [];
+            const srcOf = entry => {
+                if (entry.thumb) return entry.thumb;
+                // Entries kept before thumbnails were show the bare photo.
+                if (!entry.image) return '';
+                const url = URL.createObjectURL(entry.image);
+                filmstripUrls.push(url);
+                return url;
+            };
+            const items = [];
+            if (img || hasAnnotations()) items.push({ src: thumbnail(), current: true });
+            history.forEach(entry => items.push({ src: srcOf(entry) }));
+            filmstrip.replaceChildren(...items.map((item, i) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                if (item.current) button.classList.add('current');
+                button.title = item.current ? 'This image' : `${i} back`;
+                const image = document.createElement('img');
+                image.src = item.src;
+                image.alt = '';
+                button.appendChild(image);
+                const steps = items[0].current ? i : i + 1;
+                if (!item.current) button.addEventListener('click', () => cycleHistory(steps));
+                return button;
+            }));
+        }
+
+        // Comes up when a mouse nears the bottom of the canvas and goes when it
+        // leaves. Mouse only: on touch there is no hover to read, and the long
+        // press menu steps through the same list.
+        function setupFilmstrip() {
+            const container = document.querySelector('.canvas-container');
+            document.addEventListener('pointermove', e => {
+                // Mid-drag it stays as it is: a stroke ending near the bottom
+                // is drawing, not reaching for the strip.
+                if (e.pointerType !== 'mouse' || e.buttons) return;
+                const box = container.getBoundingClientRect();
+                const near = historyCount > 0 &&
+                    e.clientX >= box.left && e.clientX <= box.right &&
+                    e.clientY <= box.bottom &&
+                    (e.clientY >= box.bottom - 100 || filmstrip.contains(e.target));
+                if (near === filmstrip.classList.contains('open')) return;
+                filmstrip.classList.toggle('open', near);
+                if (near) renderFilmstrip();
+            });
+            // The wheel scrolls the strip sideways rather than zooming the
+            // picture underneath it.
+            filmstrip.addEventListener('wheel', e => {
+                e.stopPropagation();
+                e.preventDefault();
+                filmstrip.scrollLeft += e.deltaX || e.deltaY;
+            }, { passive: false });
         }
 
         // A line drawn before the rotation handle went away can have been left
@@ -7843,6 +7961,7 @@
             updateSwatches();
             setupEventListeners();
             updateCaptureAvailability();
+            setupFilmstrip();
             resizeCanvas();
             updateButtonStates();
             updateImageInfo();

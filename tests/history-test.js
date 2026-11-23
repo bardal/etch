@@ -71,8 +71,59 @@ const { finish, isTrue } = require('./expect');
     return { length: h.length, newest: h[0].doc.fileName, limit: HISTORY_LIMIT };
   });
 
+  // ---- The strip along the bottom, for a mouse ----
+  // Each picture shown as it was left, drawing and all, sliding up when the
+  // pointer nears the bottom of the canvas and going when it leaves.
+  const desk = await open({ browser, viewport: { width: 1200, height: 800 } });
+  const dp = desk.page;
+  await seedPhoto(dp, { width: 400, height: 300, colour: '#ff0000', name: 'red.png' });
+  await seedPhoto(dp, { width: 500, height: 300, colour: '#0000ff', name: 'blue.png' });
+  await seedPhoto(dp, { width: 600, height: 300, colour: '#00ff00', name: 'green.png' });
+  const strip = () => dp.evaluate(() => {
+    const el = document.getElementById('filmstrip');
+    const b = el.getBoundingClientRect();
+    const c = document.querySelector('.canvas-container').getBoundingClientRect();
+    return {
+      open: el.classList.contains('open'),
+      thumbs: [...el.querySelectorAll('button')].map(t => ({
+        current: t.classList.contains('current'),
+        loaded: !!t.querySelector('img')?.src,
+      })),
+      inside: b.left >= c.left && b.right <= c.right && b.bottom <= c.bottom + 1,
+    };
+  });
+  const box = await dp.evaluate(() => {
+    const c = document.querySelector('.canvas-container').getBoundingClientRect();
+    return { x: c.x + c.width / 2, top: c.y, bottom: c.bottom };
+  });
+  await dp.mouse.move(box.x, box.top + 100);
+  await dp.waitForTimeout(300);
+  r.stripAway = await strip();
+  await dp.mouse.move(box.x, box.bottom - 20);
+  await dp.waitForTimeout(500);
+  r.stripNear = await strip();
+  // The third thumbnail is two pictures back: red.
+  await dp.click('#filmstrip button:nth-child(3)');
+  await dp.waitForTimeout(800);
+  r.stripJump = await dp.evaluate(() => ({ size: [img.naturalWidth, img.naturalHeight], name: sourceFileName }));
+  r.stripAfterJump = await strip();
+  await dp.mouse.move(box.x, box.top + 100);
+  await dp.waitForTimeout(500);
+  r.stripLeft = await strip();
+  r.deskErrors = realErrors(desk.errors);
+
   r.errors = realErrors(errors);
   finish(r, {
+    'stripAway.open': false,
+    'stripNear.open': true,
+    'stripNear.inside': isTrue,
+    'stripNear.thumbs': [{ current: true, loaded: true }, { current: false, loaded: true }, { current: false, loaded: true }],
+    'stripJump.size': [400, 300],
+    'stripJump.name': 'red.png',
+    'stripAfterJump.open': true,
+    'stripAfterJump.thumbs.0.current': true,
+    'stripLeft.open': false,
+    'deskErrors': [],
     'menuEmpty': ['Paste image', 'Open image…'],
     'menuFull': ['Paste image', 'Open image…', 'Previous image', 'Next image'],
     'green.size': [600, 300],

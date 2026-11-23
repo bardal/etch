@@ -13,7 +13,7 @@ uploaded - it all runs on your device.
 - **Privacy-focused**: No files uploaded to servers
 - **Flexible loading**: Open files, drag and drop, or paste from clipboard
 - **Screen capture** (computer only): Capture opens the browser's share picker - pick a tab, a window or the whole screen and that moment is shown full-size: drag a box round the part you want (or press Enter for all of it, Esc to cancel) and that becomes the picture to annotate. A whole screen counts down 3 seconds first, so you can bring up what you meant. Phones and tablets cannot capture the screen from a browser, so the button is not shown there
-- **Earlier images**: The last 10 images you replaced are kept with their drawings; long-press or right-click the canvas and pick Previous image / Next image to step through them
+- **Earlier images**: The last 10 images you replaced are kept with their drawings; with a mouse, move to the bottom of the canvas for a strip of thumbnails (the wheel scrolls it, a click goes to that image); on touch, long-press the canvas and pick Previous image / Next image
 
 ### 🎨 **Drawing Tools**
 - **Rectangle**: Click and drag to draw rectangles
