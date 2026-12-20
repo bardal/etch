@@ -2875,48 +2875,54 @@
             try {
                 const history = (await dbGet('history')) || [];
                 if (!history.length) return;
-                cancelGestureInProgress();
-                clearTimeout(saveTimer);
-                const current = await currentEntry();
-                const ring = current ? [current, ...history] : history;
+                // The picture in hand and the list are one ring. Which entry is
+                // wanted is settled first, from whether there is a picture in
+                // hand; the picture itself is captured only after the decode,
+                // so whatever is drawn while a big photo decodes goes with it.
+                const inHand = !!img || hasAnnotations();
                 let k;
                 if (to !== undefined) {
-                    k = ring.findIndex(e => e.doc.savedAt === to);
-                    if (k < 0) return;
+                    k = history.findIndex(e => e.doc.savedAt === to);
+                    if (k < 0) {
+                        // Pushed off the end by a picture opened since.
+                        showToast('That image is no longer kept');
+                        return;
+                    }
+                    if (inHand) k += 1;
                 } else {
+                    const n = history.length + (inHand ? 1 : 0);
                     // With nothing in hand the ring starts at the newest entry,
                     // so a step back reaches it with one fewer turn.
-                    const turns = current || step < 0 ? step : step - 1;
-                    k = ((turns % ring.length) + ring.length) % ring.length;
+                    const turns = inHand || step < 0 ? step : step - 1;
+                    k = ((turns % n) + n) % n;
+                    if (inHand && k === 0) return;
                 }
-                const turned = ring.slice(k).concat(ring.slice(0, k));
-                const entry = turned[0];
+                const entry = history[inHand ? k - 1 : k];
                 // Decoded before anything is written or anything on screen
                 // changes, so a picture that will not come back costs nothing.
                 const image = await decodeBlob(entry.image);
                 if (entry.image && !image) throw new Error('The earlier picture would not decode');
 
-                // Held off from before the write until the page shows the
-                // entry: a save on leaving the tab that lands behind the write
-                // would put the old drawing over the one switched to.
+                // Held off from here until the page shows the entry: a save on
+                // leaving the tab that lands behind the write would put the old
+                // drawing over the one switched to.
                 restoring = true;
                 try {
+                    cancelGestureInProgress();
+                    clearTimeout(saveTimer);
+                    const current = await currentEntry();
+                    if (!!current !== inHand) throw new Error('The picture in hand changed while switching');
+                    const ring = current ? [current, ...history] : history;
+                    const turned = ring.slice(k).concat(ring.slice(0, k));
                     // One write: as three, a tab killed or a full disk between
                     // them left the entry gone from the list and never written back.
                     await dbPutAll([['history', turned.slice(1)], ['image', entry.image], ['doc', entry.doc]]);
                     historyCount = turned.length - 1;
-                    selectedShape = null;
-                    cropRect = null;
-                    // Undo steps belong to the picture they were taken on.
-                    undoStack = [];
-                    undoBefore = null;
-                    editUndoBefore = null;
                     applyDoc(entry.doc, image);
                 } finally {
                     restoring = false;
                 }
-                showToast(to !== undefined || step > 0 ? 'Previous image' : 'Next image');
-                if (tool === 'crop') startCropMode();
+                showToast(to !== undefined ? 'Image switched' : step > 0 ? 'Previous image' : 'Next image');
                 if (filmstrip.classList.contains('open')) renderFilmstrip();
             } catch (err) {
                 console.error('Could not switch image:', err);
@@ -3048,8 +3054,17 @@
 
         // Puts a stored document and its decoded picture on screen. Nothing in
         // here waits, so no save can land half way through: everything that
-        // can fail - reading, decoding - is done before it is called.
+        // can fail - reading, decoding - is done before it is called. All the
+        // state that belongs to one document is reset here, so a caller cannot
+        // leave an editor or an undo step from the last one behind.
         function applyDoc(doc, image) {
+            cancelGestureInProgress();
+            selectedShape = null;
+            cropRect = null;
+            // Undo steps belong to the picture they were taken on.
+            undoStack = [];
+            undoBefore = null;
+            editUndoBefore = null;
             img = image;
             restoreDoc(doc);
             sourceFileName = doc.fileName || '';
@@ -3081,6 +3096,8 @@
             shapes = shapes.map(bakeLineRotation);
 
             syncTearControls();
+            // The frame is drawn in canvas units, stale once the canvas changes.
+            if (tool === 'crop') startCropMode();
             redraw();
             updateImageInfo();
             updateButtonStates();
@@ -7046,6 +7063,7 @@
                     const history = await historyWithCurrent();
                     const beforeDoc = sessionRecord();
                     const beforeImg = img;
+                    const beforeUndo = undoStack;
                     // Saving is held off until the write below has landed, so
                     // the debounce cannot store half of the change.
                     restoring = true;
@@ -7099,12 +7117,17 @@
                         // was in the write that failed.
                         console.error('Could not store image:', err);
                         applyDoc(beforeDoc, beforeImg);
-                        if (tool === 'crop') startCropMode();
+                        // The picture never left, so neither did its undo steps.
+                        undoStack = beforeUndo;
+                        updateButtonStates();
                         showToast('Could not save that image - storage may be full');
                         return false;
                     } finally {
                         restoring = false;
                     }
+                    // Anything drawn while the write was in flight found saving
+                    // held off; this picks it up.
+                    scheduleSave();
                     return true;
                 });
             } catch (error) {
@@ -8051,7 +8074,8 @@
 
             // Queued like any other picture change, so a paste or a drop in the
             // first moments waits for it rather than being covered by it.
-            onePictureAtATime(() => restoreSession());
+            onePictureAtATime(() => restoreSession())
+                .catch(err => console.error('Could not restore the last drawing:', err));
 
             // A backgrounded tab can be discarded without warning, so flush any
             // pending debounce rather than relying on it firing.

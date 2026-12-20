@@ -48,10 +48,14 @@ self.addEventListener('fetch', e => {
       fetch(e.request.url, { mode: 'cors' }).then(r => {
         if (r.ok) {
           const clone = r.clone();
-          caches.open(CACHE_NAME).then(c => c.put(e.request.url, clone));
+          // Held open until stored: an idle worker is stopped, and a 3MB
+          // copy still being written would be lost with it.
+          e.waitUntil(caches.open(CACHE_NAME).then(c => c.put(e.request.url, clone)));
         }
         return r;
-      })));
+      // Without CORS headers the fetch above fails where the script tag's own
+      // request would not: fall back to that, uncached.
+      }).catch(() => fetch(e.request))));
     return;
   }
   e.respondWith(

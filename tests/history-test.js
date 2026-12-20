@@ -108,7 +108,12 @@ const { finish, isTrue } = require('./expect');
   // ---- A load whose write fails does not go on screen ----
   // Shown anyway, the next save wrote the new picture's empty drawing over the
   // old one's, which was in the same failed write: the old drawing was lost.
-  r.quotaBefore = await page.evaluate(() => ({ size: [img.naturalWidth, img.naturalHeight], shapes: shapes.length }));
+  r.quotaBefore = await page.evaluate(() => {
+    // An undo step to lose: the picture never left, so its steps must not.
+    recordUndo(() => shapes.push({ type: 'ellipse', x: 20, y: 20, w: 30, h: 30, rotation: 0,
+      color: '#000000', size: 3, fill: false, id: newShapeId() }));
+    return { size: [img.naturalWidth, img.naturalHeight], shapes: shapes.length, undo: undoStack.length };
+  });
   r.quotaLoad = await page.evaluate(async () => {
     const c = document.createElement('canvas'); c.width = 321; c.height = 123;
     const blob = await new Promise(res => c.toBlob(res, 'image/png'));
@@ -121,7 +126,7 @@ const { finish, isTrue } = require('./expect');
     try { opened = await processImageFile(new File([blob], 'big.png', { type: 'image/png' })); }
     finally { IDBObjectStore.prototype.put = put; }
     return { opened, size: [img.naturalWidth, img.naturalHeight], shapes: shapes.length,
-      toast: document.getElementById('toast').textContent };
+      undo: undoStack.length, toast: document.getElementById('toast').textContent };
   });
 
   // After that failure saving still works, and what is stored is what is shown.
@@ -161,6 +166,11 @@ const { finish, isTrue } = require('./expect');
       cycleHistory(1, target.doc.savedAt),
     ]);
     return { wanted: target.doc.fileName, shown: sourceFileName };
+  });
+  // One pushed off the end since the strip was drawn says so, not nothing.
+  r.jumpGone = await page.evaluate(async () => {
+    await cycleHistory(1, -1);
+    return document.getElementById('toast').textContent;
   });
 
   // ---- Picture changes run one at a time ----
@@ -253,6 +263,8 @@ const { finish, isTrue } = require('./expect');
     'brokenEntry.storedName': n => n === r.brokenEntry.before.shown,
     'brokenEntry.toast': 'Could not switch image',
     'jumpBehindLoad.shown': n => n === r.jumpBehindLoad.wanted,
+    'quotaLoad.undo': n => n === r.quotaBefore.undo && n > 0,
+    'jumpGone': 'That image is no longer kept',
     'overlap.stored': s => JSON.stringify(s) === JSON.stringify(r.overlap.shown),
     'overlap.storedName': n => n === r.overlap.shownName,
     'clearDuringLoad.shown': false,
