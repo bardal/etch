@@ -39,14 +39,27 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('fetch', e => {
+  // The HEIC library is pinned to a version, so a copy never goes stale:
+  // cache first. Fetched with CORS rather than as the script tag asks, which
+  // would be opaque, so a CDN error can be told apart and kept out - and
+  // cached on first use, should the install-time copy have failed.
+  if (OPTIONAL_ASSETS.includes(e.request.url)) {
+    e.respondWith(caches.match(e.request.url).then(hit => hit ||
+      fetch(e.request.url, { mode: 'cors' }).then(r => {
+        if (r.ok) {
+          const clone = r.clone();
+          caches.open(CACHE_NAME).then(c => c.put(e.request.url, clone));
+        }
+        return r;
+      })));
+    return;
+  }
   e.respondWith(
     fetch(e.request).then(r => {
       // Only what is worth serving offline. An error page kept here replaced
       // the good copy, so a moment's outage broke the app offline until the
       // next deploy; and the About box's ?nocache= check stored a fresh copy
-      // of the page each time it was opened. The HEIC library reaches here
-      // opaque, its status unreadable, so it is left to the copy install
-      // took: kept here, a CDN error would replace that.
+      // of the page each time it was opened.
       const keep = e.request.method === 'GET' && r.ok &&
         !e.request.url.includes('nocache=');
       if (keep) {

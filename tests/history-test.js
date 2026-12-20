@@ -124,6 +124,45 @@ const { finish, isTrue } = require('./expect');
       toast: document.getElementById('toast').textContent };
   });
 
+  // After that failure saving still works, and what is stored is what is shown.
+  r.quotaThenSave = await page.evaluate(async () => {
+    shapes.push({ type: 'rect', x: 10, y: 10, w: 40, h: 30, rotation: 0, color: '#000000',
+      size: 3, fill: false, id: newShapeId() });
+    await saveSession();
+    const doc = await dbGet('doc');
+    return { restoring, storedShapes: doc.shapes.length, shownShapes: shapes.length,
+      storedName: doc.fileName, shownName: sourceFileName };
+  });
+
+  // ---- An earlier picture that will not decode changes nothing ----
+  // Decoded before anything is written, so the switch is refused whole rather
+  // than leaving a blank page with the picture only in the store.
+  r.brokenEntry = await page.evaluate(async () => {
+    const history = await dbGet('history');
+    history[0] = { ...history[0], image: new Blob(['not a picture'], { type: 'image/png' }) };
+    await dbPut('history', history);
+    const before = { names: history.map(e => e.doc.fileName), shown: sourceFileName };
+    await cycleHistory(1);
+    const after = await dbGet('history');
+    return { before, names: after.map(e => e.doc.fileName), shown: sourceFileName,
+      storedName: (await dbGet('doc')).fileName, toast: document.getElementById('toast').textContent };
+  });
+
+  // ---- A thumbnail goes to the picture it shows, even behind a load ----
+  // The strip names its entry; a count taken when it was drawn was moved one
+  // along by a load queued ahead of the click.
+  r.jumpBehindLoad = await page.evaluate(async () => {
+    const history = await dbGet('history');
+    const target = history[2];
+    const c = document.createElement('canvas'); c.width = 210; c.height = 90;
+    const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+    await Promise.all([
+      processImageFile(new File([blob], 'queued.png', { type: 'image/png' })),
+      cycleHistory(1, target.doc.savedAt),
+    ]);
+    return { wanted: target.doc.fileName, shown: sourceFileName };
+  });
+
   // ---- Picture changes run one at a time ----
   // Started together, each used to store its file and then find the other had
   // put a different picture on screen. Whatever order they finish in, what is
@@ -206,6 +245,14 @@ const { finish, isTrue } = require('./expect');
     'quotaLoad.size': s => JSON.stringify(s) === JSON.stringify(r.quotaBefore.size),
     'quotaLoad.shapes': n => n === r.quotaBefore.shapes,
     'quotaLoad.toast': 'Could not save that image - storage may be full',
+    'quotaThenSave.restoring': false,
+    'quotaThenSave.storedShapes': n => n === r.quotaThenSave.shownShapes,
+    'quotaThenSave.storedName': n => n === r.quotaThenSave.shownName,
+    'brokenEntry.names': n => JSON.stringify(n) === JSON.stringify(r.brokenEntry.before.names),
+    'brokenEntry.shown': n => n === r.brokenEntry.before.shown,
+    'brokenEntry.storedName': n => n === r.brokenEntry.before.shown,
+    'brokenEntry.toast': 'Could not switch image',
+    'jumpBehindLoad.shown': n => n === r.jumpBehindLoad.wanted,
     'overlap.stored': s => JSON.stringify(s) === JSON.stringify(r.overlap.shown),
     'overlap.storedName': n => n === r.overlap.shownName,
     'clearDuringLoad.shown': false,
