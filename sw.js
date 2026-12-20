@@ -68,7 +68,8 @@ self.addEventListener('fetch', e => {
         !e.request.url.includes('nocache=');
       if (keep) {
         const clone = r.clone();
-        caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
+        // Held open until stored, as above.
+        e.waitUntil(caches.open(CACHE_NAME).then(c => c.put(e.request, clone)));
       }
       return r;
     }).catch(() => caches.match(e.request))

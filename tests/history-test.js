@@ -167,6 +167,20 @@ const { finish, isTrue } = require('./expect');
     ]);
     return { wanted: target.doc.fileName, shown: sourceFileName };
   });
+  // An empty text block open on a blank page is not a picture in hand: putting
+  // it down empties the page, and the switch must still go through.
+  r.switchFromEmptyBlock = await page.evaluate(async () => {
+    await clearEverything();
+    const block = { type: 'text', x: 40, y: 40, w: 200, h: 0, text: '', color: '#000000', size: 3,
+      fill: false, fontSize: 16, fontFamily: 'sans-serif', rotation: 0, id: newShapeId() };
+    shapes.push(block);
+    selectedShape = block;
+    startBlockEditing(block);
+    const wanted = (await dbGet('history'))[0].doc.fileName;
+    await cycleHistory(1);
+    return { wanted, shown: sourceFileName, hasImage: !!img, toast: document.getElementById('toast').textContent };
+  });
+
   // One pushed off the end since the strip was drawn says so, not nothing.
   r.jumpGone = await page.evaluate(async () => {
     await cycleHistory(1, -1);
@@ -265,6 +279,9 @@ const { finish, isTrue } = require('./expect');
     'jumpBehindLoad.shown': n => n === r.jumpBehindLoad.wanted,
     'quotaLoad.undo': n => n === r.quotaBefore.undo && n > 0,
     'jumpGone': 'That image is no longer kept',
+    'switchFromEmptyBlock.shown': n => n === r.switchFromEmptyBlock.wanted,
+    'switchFromEmptyBlock.hasImage': isTrue,
+    'switchFromEmptyBlock.toast': 'Previous image',
     'overlap.stored': s => JSON.stringify(s) === JSON.stringify(r.overlap.shown),
     'overlap.storedName': n => n === r.overlap.shownName,
     'clearDuringLoad.shown': false,

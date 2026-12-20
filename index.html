@@ -2876,9 +2876,11 @@
                 const history = (await dbGet('history')) || [];
                 if (!history.length) return;
                 // The picture in hand and the list are one ring. Which entry is
-                // wanted is settled first, from whether there is a picture in
-                // hand; the picture itself is captured only after the decode,
-                // so whatever is drawn while a big photo decodes goes with it.
+                // wanted is settled first; the picture in hand is captured only
+                // after the decode, so whatever is drawn while a big photo
+                // decodes goes with it. Put down first, as at capture below: an
+                // open editor's empty block is not a picture in hand.
+                cancelGestureInProgress();
                 const inHand = !!img || hasAnnotations();
                 let k;
                 if (to !== undefined) {
@@ -2911,9 +2913,12 @@
                     cancelGestureInProgress();
                     clearTimeout(saveTimer);
                     const current = await currentEntry();
-                    if (!!current !== inHand) throw new Error('The picture in hand changed while switching');
                     const ring = current ? [current, ...history] : history;
-                    const turned = ring.slice(k).concat(ring.slice(0, k));
+                    // Found again by itself rather than by count: a first stroke
+                    // or a Clear while it decoded adds or takes away the picture
+                    // in hand and moves the ring one along.
+                    const at = ring.indexOf(entry);
+                    const turned = ring.slice(at).concat(ring.slice(0, at));
                     // One write: as three, a tab killed or a full disk between
                     // them left the entry gone from the list and never written back.
                     await dbPutAll([['history', turned.slice(1)], ['image', entry.image], ['doc', entry.doc]]);
@@ -3052,19 +3057,28 @@
             return decoded && image.naturalWidth ? image : null;
         }
 
+        // What belongs to one document besides the document itself, put down
+        // whenever another takes its place - opened, switched to or put back.
+        // An editor still open is holding a shape of the old document, and
+        // closing it later would put that shape on the new one; undo steps are
+        // snapshots of the old document, and the first undo dropped its shapes
+        // onto the new picture.
+        function resetDocState() {
+            cancelGestureInProgress();
+            selectedShape = null;
+            cropRect = null;
+            undoStack = [];
+            undoBefore = null;
+            editUndoBefore = null;
+        }
+
         // Puts a stored document and its decoded picture on screen. Nothing in
         // here waits, so no save can land half way through: everything that
         // can fail - reading, decoding - is done before it is called. All the
         // state that belongs to one document is reset here, so a caller cannot
         // leave an editor or an undo step from the last one behind.
         function applyDoc(doc, image) {
-            cancelGestureInProgress();
-            selectedShape = null;
-            cropRect = null;
-            // Undo steps belong to the picture they were taken on.
-            undoStack = [];
-            undoBefore = null;
-            editUndoBefore = null;
+            resetDocState();
             img = image;
             restoreDoc(doc);
             sourceFileName = doc.fileName || '';
@@ -7059,7 +7073,11 @@
                     }
 
                     // Taken while the picture it replaces is still in hand: it
-                    // goes on the list, and comes back if the write fails.
+                    // goes on the list, and comes back if the write fails. Any
+                    // gesture is put down first, so what is taken is settled -
+                    // an open editor's empty block is not part of the picture,
+                    // and put back with it would be a stray shape.
+                    cancelGestureInProgress();
                     const history = await historyWithCurrent();
                     const beforeDoc = sessionRecord();
                     const beforeImg = img;
@@ -7077,11 +7095,7 @@
                         // wearing the annotations of the picture before it, placed
                         // against a canvas that no longer existed. Everything
                         // drawn belongs to the picture it was drawn on.
-                        //
-                        // An editor still open is part of that: it is holding a
-                        // shape of the old document, and closing it after the
-                        // reset would put that shape back on the new picture.
-                        cancelGestureInProgress();
+                        resetDocState();
                         // Said through restoreDoc because that is the only way
                         // back into a document: it defaults every field left out,
                         // so `{}` is the empty one and a field added to
@@ -7090,14 +7104,6 @@
                         // rather than assigning them - a document saved before
                         // tearing existed has to keep a depth and a seed.
                         restoreDoc({ tear: { top: false, right: false, bottom: false, left: false } });
-                        selectedShape = null;
-                        cropRect = null;
-                        // The steps in the stack are snapshots of the document
-                        // just replaced. Left in place, the first undo after a
-                        // paste dropped the old picture's shapes onto the new one.
-                        undoStack = [];
-                        undoBefore = null;
-                        editUndoBefore = null;
                         syncTearControls();
                         resizeCanvas();
                         if (tool === 'crop') startCropMode();
