@@ -2321,6 +2321,8 @@
         // What the picture was called when it came in, so what goes out can be
         // named after it rather than being edited-image.png every time.
         let sourceFileName = '';
+        // Counts loads, so one that a later load overtook while decoding drops out.
+        let loadTicket = 0;
         let hasEdited = false;
         let hadSelectionBeforeMouseDown = false;
 
@@ -2794,8 +2796,29 @@
             saveTimer = setTimeout(saveSession, 700);
         }
 
-        async function storeImageBlob(blob) {
-            try { await dbPut('image', blob); } catch (err) { console.error('Could not store image:', err); }
+        // Several keys written in one transaction, so they all land or none do.
+        // A null value deletes its key.
+        async function dbPutAll(entries) {
+            const db = await openDb();
+            if (!db) return;
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                tx.oncomplete = resolve;
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error);
+                try {
+                    for (const [key, value] of entries) {
+                        if (value == null) store.delete(key);
+                        else store.put(value, key);
+                    }
+                } catch (err) {
+                    // A put that throws outright does not abort on its own:
+                    // the writes queued before it would still commit.
+                    tx.abort();
+                    reject(err);
+                }
+            });
         }
 
         // ===== EARLIER PICTURES =====
@@ -2806,11 +2829,6 @@
         const HISTORY_LIMIT = 10;
         let historyCount = 0;
         let cycling = false;
-
-        async function putHistory(history) {
-            await dbPut('history', history);
-            historyCount = history.length;
-        }
 
         // The picture in hand as a list entry, or null when there is nothing.
         async function currentEntry() {
@@ -2832,16 +2850,11 @@
             return c.toDataURL('image/jpeg', 0.7);
         }
 
-        async function rememberCurrent() {
-            try {
-                const entry = await currentEntry();
-                if (!entry) return;
-                const history = (await dbGet('history')) || [];
-                history.unshift(entry);
-                await putHistory(history.slice(0, HISTORY_LIMIT));
-            } catch (err) {
-                console.error('Could not keep the previous image:', err);
-            }
+        // The list with the picture in hand put on the front of it.
+        async function historyWithCurrent() {
+            const history = (await dbGet('history')) || [];
+            const entry = await currentEntry();
+            return entry ? [entry, ...history].slice(0, HISTORY_LIMIT) : history;
         }
 
         // 1 steps back to the picture before this one, -1 forward again, and
@@ -2863,10 +2876,13 @@
                 const k = ((turns % ring.length) + ring.length) % ring.length;
                 const turned = ring.slice(k).concat(ring.slice(0, k));
                 const entry = turned[0];
-                await putHistory(turned.slice(1));
-                if (entry.image) await dbPut('image', entry.image);
-                else await dbDelete('image');
-                await dbPut('doc', entry.doc);
+                // One write: as three, a tab killed or a full disk between them
+                // left the entry gone from the list and never written back.
+                await dbPutAll([['history', turned.slice(1)], ['image', entry.image], ['doc', entry.doc]]);
+                historyCount = turned.length - 1;
+                // Before the blanking below, or a save on leaving the tab can
+                // write the empty page over the document just stored.
+                restoring = true;
                 img = null;
                 shapes = [];
                 selectedShape = null;
@@ -2880,7 +2896,10 @@
                 if (filmstrip.classList.contains('open')) renderFilmstrip();
             } catch (err) {
                 console.error('Could not switch image:', err);
+                showToast('Could not switch image');
             } finally {
+                // restoreSession clears it too, but not on its early returns.
+                restoring = false;
                 cycling = false;
             }
         }
@@ -6970,64 +6989,81 @@
                     loading.style.display = 'none';
                 }
                 
-                // Before the store below overwrites the picture it replaces.
-                await rememberCurrent();
-                sourceFileName = file.name || '';
-                // Kept so the picture itself survives a reload, not just the
-                // annotations drawn on it.
-                storeImageBlob(processedFile);
+                // Decoded before anything is stored. It used to be stored first,
+                // so a file the browser cannot show - a TIFF in Chrome - did
+                // nothing on screen and was the picture a reload brought back.
+                const ticket = ++loadTicket;
+                const url = URL.createObjectURL(processedFile);
+                const image = new Image();
+                const decoded = await new Promise(resolve => {
+                    image.onload = () => resolve(true);
+                    image.onerror = () => resolve(false);
+                    image.src = url;
+                });
+                URL.revokeObjectURL(url);
+                if (!decoded) {
+                    showToast('Could not open that image');
+                    return false;
+                }
+                // A later load overtook this one while it decoded.
+                if (ticket !== loadTicket) return false;
 
-                const reader = new FileReader();
-                reader.onload = function(ev) {
-                    const image = new Image();
-                    image.onload = function() {
-                        img = image;
-                        // A new picture is a new document. The bounds were being
-                        // reset here already - a new image starts from its own,
-                        // not the last one's crop - but the shapes and the torn
-                        // edges were left behind, so a pasted screenshot arrived
-                        // wearing the annotations of the picture before it, placed
-                        // against a canvas that no longer existed. Everything
-                        // drawn belongs to the picture it was drawn on.
-                        //
-                        // An editor still open is part of that: it is holding a
-                        // shape of the old document, and closing it after the
-                        // reset would put that shape back on the new picture.
-                        cancelGestureInProgress();
-                        // Said through restoreDoc because that is the only way
-                        // back into a document: it defaults every field left out,
-                        // so `{}` is the empty one and a field added to
-                        // snapshotDoc is cleared here by that fact alone. The
-                        // torn edges are named because restoreDoc merges those
-                        // rather than assigning them - a document saved before
-                        // tearing existed has to keep a depth and a seed.
-                        restoreDoc({ tear: { top: false, right: false, bottom: false, left: false } });
-                        selectedShape = null;
-                        cropRect = null;
-                        // The steps in the stack are snapshots of the document
-                        // just replaced. Left in place, the first undo after a
-                        // paste dropped the old picture's shapes onto the new one.
-                        undoStack = [];
-                        undoBefore = null;
-                        editUndoBefore = null;
-                        syncTearControls();
-                        resizeCanvas();
-                        if (tool === 'crop') startCropMode();
-                        updateImageInfo();
-                        updateButtonStates();
-                        // Written now rather than left to the debounce, for the
-                        // reason clearing is: a reload a moment after a paste must
-                        // not bring back the drawing that was pasted over.
-                        saveSession();
-                    };
-                    image.src = ev.target.result;
-                };
-                reader.readAsDataURL(processedFile);
-                
+                // The picture it replaces goes on the list in the same write
+                // that stores this one, while it is still the one in hand.
+                try {
+                    const history = await historyWithCurrent();
+                    await dbPutAll([['history', history], ['image', processedFile]]);
+                    historyCount = history.length;
+                } catch (err) {
+                    console.error('Could not store image:', err);
+                }
+                if (ticket !== loadTicket) return false;
+
+                sourceFileName = file.name || '';
+                img = image;
+                // A new picture is a new document. The bounds were being
+                // reset here already - a new image starts from its own,
+                // not the last one's crop - but the shapes and the torn
+                // edges were left behind, so a pasted screenshot arrived
+                // wearing the annotations of the picture before it, placed
+                // against a canvas that no longer existed. Everything
+                // drawn belongs to the picture it was drawn on.
+                //
+                // An editor still open is part of that: it is holding a
+                // shape of the old document, and closing it after the
+                // reset would put that shape back on the new picture.
+                cancelGestureInProgress();
+                // Said through restoreDoc because that is the only way
+                // back into a document: it defaults every field left out,
+                // so `{}` is the empty one and a field added to
+                // snapshotDoc is cleared here by that fact alone. The
+                // torn edges are named because restoreDoc merges those
+                // rather than assigning them - a document saved before
+                // tearing existed has to keep a depth and a seed.
+                restoreDoc({ tear: { top: false, right: false, bottom: false, left: false } });
+                selectedShape = null;
+                cropRect = null;
+                // The steps in the stack are snapshots of the document
+                // just replaced. Left in place, the first undo after a
+                // paste dropped the old picture's shapes onto the new one.
+                undoStack = [];
+                undoBefore = null;
+                editUndoBefore = null;
+                syncTearControls();
+                resizeCanvas();
+                if (tool === 'crop') startCropMode();
+                updateImageInfo();
+                updateButtonStates();
+                // Written now rather than left to the debounce, for the
+                // reason clearing is: a reload a moment after a paste must
+                // not bring back the drawing that was pasted over.
+                saveSession();
+                return true;
             } catch (error) {
                 loading.style.display = 'none';
                 console.error('Error processing image:', error);
                 alert('Error loading image: ' + error.message);
+                return false;
             }
         }
         
@@ -7142,8 +7178,7 @@
                     if (imageType) {
                         const blob = await item.getType(imageType);
                         const ext = (blob.type.split('/')[1] || 'png').replace('+xml', '');
-                        await processImageFile(new File([blob], 'pasted.' + ext, { type: blob.type }));
-                        showToast('Image pasted');
+                        if (await processImageFile(new File([blob], 'pasted.' + ext, { type: blob.type }))) showToast('Image pasted');
                         return;
                     }
                 }
@@ -7408,8 +7443,7 @@
                 const picked = await pickArea(frame);
                 if (!picked) return; // Escape: the picture before stays.
                 const blob = await new Promise(res => picked.toBlob(res, 'image/png'));
-                await processImageFile(new File([blob], screenshotName(), { type: 'image/png' }));
-                showToast('Screen captured');
+                if (await processImageFile(new File([blob], screenshotName(), { type: 'image/png' }))) showToast('Screen captured');
             } catch (err) {
                 console.error('Screen capture failed:', err);
                 showToast('Could not capture the screen');

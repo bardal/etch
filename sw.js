@@ -41,8 +41,17 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   e.respondWith(
     fetch(e.request).then(r => {
-      const clone = r.clone();
-      caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
+      // Only what is worth serving offline. An error page kept here replaced
+      // the good copy, so a moment's outage broke the app offline until the
+      // next deploy; and the About box's ?nocache= check stored a fresh copy
+      // of the page each time it was opened. Opaque is the HEIC library,
+      // fetched by a plain script tag, whose status cannot be read.
+      const keep = e.request.method === 'GET' && (r.ok || r.type === 'opaque') &&
+        !e.request.url.includes('nocache=');
+      if (keep) {
+        const clone = r.clone();
+        caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
+      }
       return r;
     }).catch(() => caches.match(e.request))
   );

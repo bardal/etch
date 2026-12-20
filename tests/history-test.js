@@ -71,6 +71,40 @@ const { finish, isTrue } = require('./expect');
     return { length: h.length, newest: h[0].doc.fileName, limit: HISTORY_LIMIT };
   });
 
+  // ---- A file that will not decode changes nothing ----
+  // It used to be stored, and pushed the picture in hand onto the list, before
+  // anyone knew it could be shown: a TIFF in Chrome did nothing on screen and
+  // was the picture a reload brought back.
+  r.badBefore = await page.evaluate(async () => ({ size: [img.naturalWidth, img.naturalHeight],
+    history: (await dbGet('history')).map(e => e.doc.fileName) }));
+  await page.evaluate(() => processImageFile(new File(['not a picture'], 'scan.tif', { type: 'image/tiff' })));
+  await page.waitForTimeout(700);
+  r.badAfter = await page.evaluate(async () => ({ size: [img.naturalWidth, img.naturalHeight],
+    history: (await dbGet('history')).map(e => e.doc.fileName),
+    toast: document.getElementById('toast').textContent }));
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await page.waitForTimeout(1200);
+  r.badReloaded = await page.evaluate(() => img ? [img.naturalWidth, img.naturalHeight] : null);
+
+  // ---- A switch that fails part way leaves everything where it was ----
+  // The list, the picture and the drawing are one write. As three, the list
+  // could lose the entry being switched to while the picture never landed.
+  r.failBefore = await page.evaluate(async () => (await dbGet('history')).map(e => e.doc.fileName));
+  r.failSwitch = await page.evaluate(async () => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (key === 'image') throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      return put.call(this, value, key);
+    };
+    try { await cycleHistory(1); } finally { IDBObjectStore.prototype.put = put; }
+    return {
+      history: (await dbGet('history')).map(e => e.doc.fileName),
+      size: img ? [img.naturalWidth, img.naturalHeight] : null,
+      restoring,
+    };
+  });
+
   // ---- The strip along the bottom, for a mouse ----
   // Each picture shown as it was left, drawing and all, sliding up when the
   // pointer nears the bottom of the canvas and going when it leaves.
@@ -114,6 +148,13 @@ const { finish, isTrue } = require('./expect');
 
   r.errors = realErrors(errors);
   finish(r, {
+    'badAfter.size': s => JSON.stringify(s) === JSON.stringify(r.badBefore.size),
+    'badAfter.history': h => JSON.stringify(h) === JSON.stringify(r.badBefore.history),
+    'badAfter.toast': 'Could not open that image',
+    'badReloaded': s => JSON.stringify(s) === JSON.stringify(r.badBefore.size),
+    'failSwitch.history': h => JSON.stringify(h) === JSON.stringify(r.failBefore),
+    'failSwitch.size': s => JSON.stringify(s) === JSON.stringify(r.badBefore.size),
+    'failSwitch.restoring': false,
     'stripAway.open': false,
     'stripNear.open': true,
     'stripNear.inside': isTrue,

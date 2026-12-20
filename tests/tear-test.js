@@ -21,7 +21,7 @@ const { finish, isTrue, isFalse, isEmpty, atLeast } = require('./expect');
     resizeCanvas(); updateImageInfo();
     // Stored the way loading a file stores it, so the reload below restores a
     // real picture rather than falling back to a blank canvas.
-    await storeImageBlob(await new Promise(res => c.toBlob(res, 'image/png')));
+    await dbPut('image', await new Promise(res => c.toBlob(res, 'image/png')));
   });
   await page.waitForTimeout(200);
 
