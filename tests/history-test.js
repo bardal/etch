@@ -181,6 +181,48 @@ const { finish, isTrue } = require('./expect');
     return { wanted, shown: sourceFileName, hasImage: !!img, toast: document.getElementById('toast').textContent };
   });
 
+  // Words typed but not yet confirmed go on the list with their picture. They
+  // were put down by Cancel before the capture, and a paste mid-edit lost them.
+  const openBlock = () => {
+    const block = { type: 'text', x: 40, y: 40, w: 200, h: 0, text: '', color: '#000000', size: 3,
+      fill: false, fontSize: 16, fontFamily: 'sans-serif', rotation: 0, id: newShapeId() };
+    shapes.push(block);
+    selectedShape = block;
+    startBlockEditing(block);
+    calloutTextInput.value = 'hello';
+    calloutTextInput.dispatchEvent(new Event('input'));
+  };
+  r.typedThenLoad = await page.evaluate(async open => {
+    eval(`(${open})`)();
+    const c = document.createElement('canvas'); c.width = 230; c.height = 90;
+    const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+    await processImageFile(new File([blob], 'mid-edit.png', { type: 'image/png' }));
+    return (await dbGet('history'))[0].doc.shapes.map(s => s.text).filter(Boolean);
+  }, openBlock.toString());
+  // A stroke drawn while the earlier picture decodes goes with the picture it
+  // was drawn on.
+  r.strokeDuringDecode = await page.evaluate(async () => {
+    const real = decodeBlob;
+    const marker = newShapeId();
+    decodeBlob = async blob => {
+      shapes.push({ type: 'rect', x: 5, y: 5, w: 20, h: 20, rotation: 0, color: '#000000',
+        size: 3, fill: false, id: marker });
+      return real(blob);
+    };
+    const was = sourceFileName;
+    try { await cycleHistory(1); } finally { decodeBlob = real; }
+    const left = (await dbGet('history')).find(e => e.doc.fileName === was);
+    return { kept: !!left && left.doc.shapes.some(s => s.id === marker) };
+  });
+  // A switch that does not happen leaves an editor alone.
+  r.editorAfterNoSwitch = await page.evaluate(async open => {
+    eval(`(${open})`)();
+    await cycleHistory(1, -1);
+    const stillOpen = !!editingBlock;
+    finishBlockEditing(true);
+    return stillOpen;
+  }, openBlock.toString());
+
   // One pushed off the end since the strip was drawn says so, not nothing.
   r.jumpGone = await page.evaluate(async () => {
     await cycleHistory(1, -1);
@@ -282,6 +324,9 @@ const { finish, isTrue } = require('./expect');
     'switchFromEmptyBlock.shown': n => n === r.switchFromEmptyBlock.wanted,
     'switchFromEmptyBlock.hasImage': isTrue,
     'switchFromEmptyBlock.toast': 'Previous image',
+    'typedThenLoad': ['hello'],
+    'strokeDuringDecode.kept': isTrue,
+    'editorAfterNoSwitch': isTrue,
     'overlap.stored': s => JSON.stringify(s) === JSON.stringify(r.overlap.shown),
     'overlap.storedName': n => n === r.overlap.shownName,
     'clearDuringLoad.shown': false,

@@ -2828,7 +2828,14 @@
         }
 
         // The picture in hand as a list entry, or null when there is nothing.
+        // Every capture comes through here, so here is where a gesture still
+        // in hand is finished - as Done would, not as Cancel: words typed but
+        // not yet confirmed are kept, a line in progress is drawn, and an
+        // empty block, which is nothing, goes.
         async function currentEntry() {
+            if (editingBlock) finishBlockEditing(false);
+            if (isDrawingPolyline) finishPolyline();
+            cancelGestureInProgress();
             if (!img && !hasAnnotations()) return null;
             return { image: img ? await dbGet('image') : null, doc: sessionRecord(), thumb: thumbnail() };
         }
@@ -2854,9 +2861,9 @@
             return entry ? [entry, ...history].slice(0, HISTORY_LIMIT) : history;
         }
 
-        // 1 steps back to the picture before this one, -1 forward again, and
-        // further steps go further round: the picture in hand and the list are
-        // one ring, turned until the one wanted is in hand.
+        // 1 steps back to the picture before this one, -1 forward again: the
+        // picture in hand and the list are one ring, turned until the one
+        // wanted is in hand.
         async function cycleHistory(step, to) {
             // A second press while one is waiting or running is the same press.
             if (cycling) return;
@@ -2875,31 +2882,22 @@
             try {
                 const history = (await dbGet('history')) || [];
                 if (!history.length) return;
-                // The picture in hand and the list are one ring. Which entry is
-                // wanted is settled first; the picture in hand is captured only
-                // after the decode, so whatever is drawn while a big photo
-                // decodes goes with it. Put down first, as at capture below: an
-                // open editor's empty block is not a picture in hand.
-                cancelGestureInProgress();
-                const inHand = !!img || hasAnnotations();
-                let k;
+                // Which entry is wanted is settled first and touches nothing:
+                // back is the newest, forward the oldest. The picture in hand
+                // is captured only after the decode, so whatever is drawn while
+                // a big photo decodes goes with it, and a switch that does not
+                // happen leaves an open editor or a line in progress alone.
+                let entry;
                 if (to !== undefined) {
-                    k = history.findIndex(e => e.doc.savedAt === to);
-                    if (k < 0) {
+                    entry = history.find(e => e.doc.savedAt === to);
+                    if (!entry) {
                         // Pushed off the end by a picture opened since.
                         showToast('That image is no longer kept');
                         return;
                     }
-                    if (inHand) k += 1;
                 } else {
-                    const n = history.length + (inHand ? 1 : 0);
-                    // With nothing in hand the ring starts at the newest entry,
-                    // so a step back reaches it with one fewer turn.
-                    const turns = inHand || step < 0 ? step : step - 1;
-                    k = ((turns % n) + n) % n;
-                    if (inHand && k === 0) return;
+                    entry = step > 0 ? history[0] : history[history.length - 1];
                 }
-                const entry = history[inHand ? k - 1 : k];
                 // Decoded before anything is written or anything on screen
                 // changes, so a picture that will not come back costs nothing.
                 const image = await decodeBlob(entry.image);
@@ -2910,13 +2908,11 @@
                 // drawing over the one switched to.
                 restoring = true;
                 try {
-                    cancelGestureInProgress();
                     clearTimeout(saveTimer);
                     const current = await currentEntry();
                     const ring = current ? [current, ...history] : history;
-                    // Found again by itself rather than by count: a first stroke
-                    // or a Clear while it decoded adds or takes away the picture
-                    // in hand and moves the ring one along.
+                    // Turned to the entry itself: whether there is a picture in
+                    // hand at its head is only known now.
                     const at = ring.indexOf(entry);
                     const turned = ring.slice(at).concat(ring.slice(0, at));
                     // One write: as three, a tab killed or a full disk between
@@ -7073,11 +7069,9 @@
                     }
 
                     // Taken while the picture it replaces is still in hand: it
-                    // goes on the list, and comes back if the write fails. Any
-                    // gesture is put down first, so what is taken is settled -
-                    // an open editor's empty block is not part of the picture,
-                    // and put back with it would be a stray shape.
-                    cancelGestureInProgress();
+                    // goes on the list, and comes back if the write fails.
+                    // Capturing it finishes any gesture in hand, so the record
+                    // taken after it is of the same settled picture.
                     const history = await historyWithCurrent();
                     const beforeDoc = sessionRecord();
                     const beforeImg = img;
