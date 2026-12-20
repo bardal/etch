@@ -105,6 +105,53 @@ const { finish, isTrue } = require('./expect');
     };
   });
 
+  // ---- A load whose write fails does not go on screen ----
+  // Shown anyway, the next save wrote the new picture's empty drawing over the
+  // old one's, which was in the same failed write: the old drawing was lost.
+  r.quotaBefore = await page.evaluate(() => ({ size: [img.naturalWidth, img.naturalHeight], shapes: shapes.length }));
+  r.quotaLoad = await page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 321; c.height = 123;
+    const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (key === 'image') throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      return put.call(this, value, key);
+    };
+    let opened;
+    try { opened = await processImageFile(new File([blob], 'big.png', { type: 'image/png' })); }
+    finally { IDBObjectStore.prototype.put = put; }
+    return { opened, size: [img.naturalWidth, img.naturalHeight], shapes: shapes.length,
+      toast: document.getElementById('toast').textContent };
+  });
+
+  // ---- Picture changes run one at a time ----
+  // Started together, each used to store its file and then find the other had
+  // put a different picture on screen. Whatever order they finish in, what is
+  // stored must be what is shown.
+  const seedBlob = (w, h) => `(async () => { const c = document.createElement('canvas'); c.width = ${w}; c.height = ${h};
+    return new Promise(res => c.toBlob(res, 'image/png')); })()`;
+  r.overlap = await page.evaluate(async src => {
+    const blob = await eval(src);
+    await Promise.all([
+      processImageFile(new File([blob], 'first.png', { type: 'image/png' })),
+      processImageFile(new File(['not a picture'], 'second.tif', { type: 'image/tiff' })),
+      cycleHistory(1),
+    ]);
+    const stored = await dbGet('image');
+    const bitmap = await createImageBitmap(stored);
+    return { shown: [img.naturalWidth, img.naturalHeight], stored: [bitmap.width, bitmap.height],
+      storedName: (await dbGet('doc')).fileName, shownName: sourceFileName };
+  }, seedBlob(222, 111));
+  // Clear pressed while a picture is still loading clears it, not the one before.
+  r.clearDuringLoad = await page.evaluate(async src => {
+    const blob = await eval(src);
+    await Promise.all([
+      processImageFile(new File([blob], 'late.png', { type: 'image/png' })),
+      clearEverything(),
+    ]);
+    return { shown: !!img, stored: !!(await dbGet('image')) };
+  }, seedBlob(333, 111));
+
   // ---- The strip along the bottom, for a mouse ----
   // Each picture shown as it was left, drawing and all, sliding up when the
   // pointer nears the bottom of the canvas and going when it leaves.
@@ -155,6 +202,14 @@ const { finish, isTrue } = require('./expect');
     'failSwitch.history': h => JSON.stringify(h) === JSON.stringify(r.failBefore),
     'failSwitch.size': s => JSON.stringify(s) === JSON.stringify(r.badBefore.size),
     'failSwitch.restoring': false,
+    'quotaLoad.opened': false,
+    'quotaLoad.size': s => JSON.stringify(s) === JSON.stringify(r.quotaBefore.size),
+    'quotaLoad.shapes': n => n === r.quotaBefore.shapes,
+    'quotaLoad.toast': 'Could not save that image - storage may be full',
+    'overlap.stored': s => JSON.stringify(s) === JSON.stringify(r.overlap.shown),
+    'overlap.storedName': n => n === r.overlap.shownName,
+    'clearDuringLoad.shown': false,
+    'clearDuringLoad.stored': false,
     'stripAway.open': false,
     'stripNear.open': true,
     'stripNear.inside': isTrue,

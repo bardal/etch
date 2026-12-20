@@ -44,9 +44,10 @@ self.addEventListener('fetch', e => {
       // Only what is worth serving offline. An error page kept here replaced
       // the good copy, so a moment's outage broke the app offline until the
       // next deploy; and the About box's ?nocache= check stored a fresh copy
-      // of the page each time it was opened. Opaque is the HEIC library,
-      // fetched by a plain script tag, whose status cannot be read.
-      const keep = e.request.method === 'GET' && (r.ok || r.type === 'opaque') &&
+      // of the page each time it was opened. The HEIC library reaches here
+      // opaque, its status unreadable, so it is left to the copy install
+      // took: kept here, a CDN error would replace that.
+      const keep = e.request.method === 'GET' && r.ok &&
         !e.request.url.includes('nocache=');
       if (keep) {
         const clone = r.clone();
