@@ -1,7 +1,7 @@
 // Arrows can attach to shapes: they snap to a port when drawn, re-route when
 // the shape they point at is moved, and go when it goes. None of it had any
 // coverage, and it is some of the fiddliest code in the app.
-const { open, realErrors } = require('./harness');
+const { open, resetApp, storeDocument, realErrors } = require('./harness');
 const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
 
 (async () => {
@@ -157,11 +157,7 @@ const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
   // ---- An attached arrow through a canvas re-size ----
   // On a blank canvas the window's size decides the canvas's, so this happens
   // whenever the address bar slides away or the phone turns.
-  await page.evaluate(async () => {
-    await dbDelete('doc'); await dbDelete('image');
-  });
-  await page.reload();
-  await page.waitForTimeout(600);
+  await resetApp(page, 600);
   await page.evaluate(() => {
     shapes.length = 0;
     const w = canvas.width, h = canvas.height;
@@ -198,21 +194,19 @@ const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
   // The fallback for a document saved without a counter was shapes.length + 1,
   // which collides whenever anything has been deleted - and an arrow pointing
   // at a reused id attaches itself to the wrong shape.
-  await page.evaluate(async () => {
-    await dbPut('doc', {
-      shapes: [
-        { type: 'rect', x: 50, y: 50, w: 120, h: 80, rotation: 0, color: '#c00',
-          size: 4, fill: false, id: 1 },
-        { type: 'rect', x: 260, y: 60, w: 120, h: 80, rotation: 0, color: '#0c0',
-          size: 4, fill: false, id: 9 },
-        { type: 'arrow', x: 170, y: 90, x2: 260, y2: 100, color: '#fff', size: 4,
-          startStyle: 'none', endStyle: 'closedArrow',
-          fromId: 1, fromPort: 'e', toId: 9, toPort: 'w', id: 4 },
-      ],
-      imgOffset: { x: 0, y: 0 }, canvasOverride: null,
-      canvasW: 800, canvasH: 600, hasImage: false,
-      savedAt: 1,
-    });
+  await storeDocument(page, {
+    shapes: [
+      { type: 'rect', x: 50, y: 50, w: 120, h: 80, rotation: 0, color: '#c00',
+        size: 4, fill: false, id: 1 },
+      { type: 'rect', x: 260, y: 60, w: 120, h: 80, rotation: 0, color: '#0c0',
+        size: 4, fill: false, id: 9 },
+      { type: 'arrow', x: 170, y: 90, x2: 260, y2: 100, color: '#fff', size: 4,
+        startStyle: 'none', endStyle: 'closedArrow',
+        fromId: 1, fromPort: 'e', toId: 9, toPort: 'w', id: 4 },
+    ],
+    imgOffset: { x: 0, y: 0 }, canvasOverride: null,
+    canvasW: 800, canvasH: 600,
+    savedAt: 1,
   });
   await page.reload();
   await page.waitForTimeout(800);

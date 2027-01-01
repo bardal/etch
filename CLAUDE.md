@@ -64,6 +64,17 @@ Each shape is a plain object with `type`, position/size fields, `color`, `size`,
   resets the document through `restoreDoc` and empties the undo stack, so a
   pasted screenshot arrives clean rather than wearing the last picture's
   annotations against a canvas that no longer exists. `paste-test` holds it.
+- **Pictures are stored one per key and changed one at a time.** Each picture
+  has `file:<id>`, `doc:<id>` and `thumb:<id>`; `pictures` says which is in hand
+  and which came before it. Opening, switching, clearing, restoring and saving
+  all run through `onePictureAtATime`, so they cannot interleave - a save is
+  just another turn, and nothing holds saving off. A change captures the
+  picture being left (`leaveCurrent`, which finishes a gesture as Done would),
+  puts the new one up with `applyDoc` - the one way a document goes on screen -
+  and then writes, in one `dbPutAll` transaction; if the write fails, `putBack`
+  restores what was there. Keep to that shape: the version before this had a
+  flag or a second path for every case, and nine review rounds found the seams
+  between them. `history-test` holds it.
 - **A torn edge is an annotation.** It is made with a tool, it is an undo step
   and it travels in the document, so "Clear drawing" takes the rips with the
   shapes and a torn blank page is a document worth restoring. `hasAnnotations()`

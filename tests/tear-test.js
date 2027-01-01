@@ -3,27 +3,15 @@
 // the strip really is empty, that the rest of the picture is untouched, and
 // that a tear is a change to the document like any other - undoable, saved,
 // and not left behind in the bitmap the export takes.
-const { open, realErrors } = require('./harness');
+const { open, seedPhoto, realErrors } = require('./harness');
 const { finish, isTrue, isFalse, isEmpty, atLeast } = require('./expect');
 
 (async () => {
   const { browser, page, errors } = await open({ viewport: { width: 1440, height: 900 }, resetSettle: 400 });
 
-  // A flat opaque image, so any transparency in it was torn there.
-  await page.evaluate(async () => {
-    const c = document.createElement('canvas');
-    c.width = 1000; c.height = 800;
-    const g = c.getContext('2d');
-    g.fillStyle = '#4477aa'; g.fillRect(0, 0, c.width, c.height);
-    const image = new Image();
-    await new Promise(res => { image.onload = res; image.src = c.toDataURL(); });
-    img = image; imgOffset = { x: 0, y: 0 }; canvasOverride = null;
-    resizeCanvas(); updateImageInfo();
-    // Stored the way loading a file stores it, so the reload below restores a
-    // real picture rather than falling back to a blank canvas.
-    await storeImageBlob(await new Promise(res => c.toBlob(res, 'image/png')));
-  });
-  await page.waitForTimeout(200);
+  // A flat opaque image, so any transparency in it was torn there. Loaded the
+  // way a file is, so the reload below restores a real picture.
+  await seedPhoto(page, { width: 1000, height: 800, colour: '#4477aa', settle: 200 });
 
   // Counting rather than sampling one spot: a rip wanders, so how deep it bites
   // at any single x is not something to pin a test to. What must hold is that

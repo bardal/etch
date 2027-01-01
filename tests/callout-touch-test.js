@@ -1,10 +1,9 @@
-const { open, touch, realErrors } = require('./harness');
+const { open, touch, resetApp, realErrors } = require('./harness');
 const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
 
 (async () => {
   const { browser, context: ctx, page, errors } = await open({ device: 'iPhone 13', reset: false, settle: 400 });
-  await page.evaluate(async () => { await dbDelete('doc'); await dbDelete('image'); });
-  await page.reload(); await page.waitForTimeout(400);
+  await resetApp(page, 400);
   const { cdp, drag: rawDrag } = await touch(page, ctx);
   // A pause before the first move is how a long press is told from a drag.
   const drag = (from, to, hold = 0) =>

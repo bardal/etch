@@ -12,9 +12,7 @@ const BIN = '#floatClear';
 
   await page.goto(APP);
   await page.waitForTimeout(400);
-  await page.evaluate(async () => { await dbDelete('image'); await dbDelete('doc'); });
-  await page.reload();
-  await page.waitForTimeout(500);
+  await resetApp(page);
 
   // 1. Empty canvas: no dialog, just a toast.
   await page.click(BIN);

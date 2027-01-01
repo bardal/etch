@@ -4,7 +4,7 @@
 // slides away. Shape geometry is in canvas units, so unless it moves with the
 // canvas the drawing jumps: this is what turned a saved callout into a column
 // of one word per line after the canvas resolution changed.
-const { open, realErrors } = require('./harness');
+const { open, storeDocument, realErrors } = require('./harness');
 const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
 
 (async () => {
@@ -69,22 +69,19 @@ const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
 
   // The case actually reported: a drawing saved when the blank canvas was sized
   // in CSS pixels, reopened now that it is sized for the screen.
-  await page.evaluate(async () => {
-    await dbPut('doc', {
-      shapes: [{
-        type: 'callout', x: 40, y: 120, w: 230, h: 60, text: 'And redd cfr',
-        color: '#222', size: 4, fill: true, fillColor: '#fff', fontSize: 16,
-        fontFamily: 'sans-serif', fontWeight: 'normal', fontStyle: 'normal',
-        textAlign: 'left', endStyle: 'closedArrow', rotation: 0,
-        tipX: 200, tipY: 60, id: 7,
-      }],
-      imgOffset: { x: 0, y: 0 },
-      canvasOverride: null,
-      canvasW: 390, canvasH: 560,
-      hasImage: false,
-      nextShapeId: 8,
-      savedAt: 1,
-    });
+  await storeDocument(page, {
+    shapes: [{
+      type: 'callout', x: 40, y: 120, w: 230, h: 60, text: 'And redd cfr',
+      color: '#222', size: 4, fill: true, fillColor: '#fff', fontSize: 16,
+      fontFamily: 'sans-serif', fontWeight: 'normal', fontStyle: 'normal',
+      textAlign: 'left', endStyle: 'closedArrow', rotation: 0,
+      tipX: 200, tipY: 60, id: 7,
+    }],
+    imgOffset: { x: 0, y: 0 },
+    canvasOverride: null,
+    canvasW: 390, canvasH: 560,
+    nextShapeId: 8,
+    savedAt: 1,
   });
   await page.reload();
   await page.waitForTimeout(800);

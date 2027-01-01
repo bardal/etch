@@ -14,11 +14,29 @@ const { chromium, devices } = require('playwright');
 const APP = process.env.APP_URL || 'http://127.0.0.1:8080/index.html';
 
 // Wipes what the app has stored and reloads, so a suite starts from nothing
-// rather than from whatever the last one left in IndexedDB.
+// rather than from whatever the last one left in IndexedDB. The whole store,
+// not named keys, so it does not go stale when what is stored changes.
 async function resetApp(page, settle = 500) {
-  await page.evaluate(async () => { await dbDelete('doc'); await dbDelete('image'); await dbDelete('history'); });
+  await page.evaluate(async () => {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).clear();
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  });
   await page.reload();
   await page.waitForTimeout(settle);
+}
+
+// Stores `doc` as the picture in hand, with no file, the way the app keeps
+// one - for suites that need a saved document of a particular shape, such as
+// one written by an older version. Takes effect on the next reload.
+async function storeDocument(page, doc) {
+  await page.evaluate(async doc => {
+    await dbPutAll([['pictures', { current: 'stored', earlier: [] }], ['doc:stored', doc], ['file:stored', null]]);
+  }, doc);
 }
 
 // Some suites want several pages from one browser - a phone context and a
@@ -145,4 +163,4 @@ async function touch(page, context) {
 // The service worker announces itself on every load; it is not a page fault.
 const realErrors = errors => errors.filter(e => !e.includes('ServiceWorker'));
 
-module.exports = { APP, launch, open, resetApp, seedPhoto, pickTool, canvasBox, touch, realErrors };
+module.exports = { APP, launch, open, resetApp, storeDocument, seedPhoto, pickTool, canvasBox, touch, realErrors };

@@ -1,4 +1,4 @@
-const { open, seedPhoto, realErrors } = require('./harness');
+const { open, seedPhoto, resetApp, realErrors } = require('./harness');
 const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
 
 (async () => {
@@ -76,12 +76,7 @@ const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
   // A field added to the document in future is covered by this the day it is
   // added. That is the point of it: the two hand-written lists are what keeps
   // going wrong, so nothing here is hand-written.
-  await page.evaluate(async () => {
-    await dbDelete('doc');
-    await dbDelete('image');
-  });
-  await page.reload();
-  await page.waitForTimeout(800);
+  await resetApp(page, 800);
   await page.evaluate(async () => {
     const c = document.createElement('canvas');
     c.width = 900; c.height = 600;
@@ -130,9 +125,7 @@ const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
   // neither, so it was read as an empty document and thrown away: the rips
   // were gone on reload with no way to get them back. Tearing is a mark on the
   // page like any other, so the gate counts it.
-  await page.evaluate(async () => { await dbDelete('doc'); await dbDelete('image'); });
-  await page.reload();
-  await page.waitForTimeout(800);
+  await resetApp(page, 800);
   await page.evaluate(() => { toggleTearEdge('bottom'); });
   await page.waitForTimeout(1400); // let the debounced save land
   await page.reload();

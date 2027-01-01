@@ -34,7 +34,6 @@ const { finish, isTrue, isFalse, isEmpty, atLeast, near } = require('./expect');
 
     // The toolbar button reads the clipboard instead, a different path.
     r.pasteButton = await page.evaluate(async () => {
-      await dbDelete('image');
       shapes.length = 0; img = null; resizeCanvas();
       const cv = document.createElement('canvas');
       cv.width = 320; cv.height = 240;
