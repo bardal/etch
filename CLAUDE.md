@@ -16,10 +16,15 @@ There is a suite per area — `zoom`, `pinch`, `rotate`, `line`, `crop`, `tear`,
 
 `npm install` first if `node_modules` is missing; web sessions get that from `.claude/hooks/session-start.sh`. The browser is found by `tests/browser.js` — Playwright's own if it has one, otherwise whatever the sandbox ships — so `CHROME_PATH` only needs setting to override that choice.
 
-**Branch:** work on `main` and push there. Pages deploys from `main` once the
-suites pass, and the phone this app is tested on loads the deployed build - so
-a change parked on a side branch is a change nobody can try. Feature branches
-have only ever meant pushing the same commits twice.
+**Branch:** code changes go on a short-lived branch, get a code review
+(`/code-review medium` on the branch against `main`), and merge to `main` once
+the findings that matter are fixed - Barney's rule since 2026-11-19, enforced
+by a local hook that wants the review recorded as a git note
+(`git notes --ref=review add ...`) on the branch's last commit before the
+merge. Merge promptly: Pages deploys from `main` once the suites pass, and the
+phone this app is tested on loads the deployed build, so a branch left parked
+is a change nobody can try. Documentation-only commits may go straight on
+`main`.
 
 **Deploy:** GitHub Actions only (`.github/workflows/pages.yml`): every push to `main` runs the suites, then publishes to GitHub Pages, served at https://etch.daltons.net (custom domain; CNAME `etch` -> `bardal.github.io` in the daltons.net cPanel zone). Nothing is deployed by hand. The old addresses barney.daltons.net/etch/ and /image_editor/ redirect there from an `.htaccess` on the daltons.net host.
 

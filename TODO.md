@@ -10,7 +10,49 @@ than deleting it quietly.
 
 ## Next
 
-Nothing decided and unbuilt.
+Left over from the review of the picture store (`e82b37b`). None loses work;
+each makes the code simpler or closes a narrow gap. See the CLAUDE.md note
+"Pictures are stored one per key and changed one at a time" before starting.
+
+### Retry the restore instead of demoting on a late read
+
+When the start-up restore fails, `loadPictures` reads the list on the next
+turn and puts its current picture one step back. That is safe, but it is a
+second rule for how a freshly read list relates to the screen, and it leaves
+two gaps: Previous and the strip stay hidden until some turn has read the
+list, and the demoted list can reach 11 entries until the next open trims it.
+Simpler and better: when `pictures` is null and the page is untouched (no
+image, nothing drawn, no file), the turn runs the restore itself, so the
+stored picture comes back rather than one step behind a blank page; only a
+page that has been drawn on demotes. Then the menu can load the list too.
+Fails first: a reload with the first 'pictures' read refused (the init-script
+trick in `history-test`'s `unreadableStore` case), then the menu must offer
+Previous without anything being drawn.
+
+### One `readPicture(id)` for switching and restoring
+
+`switchTo` and `restorePictures` each read a picture's file and document,
+decode it and word the "could not be read" toast. One helper returning
+`{ doc, file, image }`, reading both keys together, serves both.
+
+### Drop `leaveCurrent`'s `keep` flag
+
+It exists only so Clear skips a thumbnail it would throw away. The thumbnail
+has to be taken before the swap, so a lazy getter does not work; the callers
+that keep the picture can take it themselves instead.
+
+### A test for a turn whose own list read fails
+
+`history-test` fails the read during the restore. It should also fail it for
+a save and a switch after a successful start, with `pictures` unset, and
+require that nothing is written and the next turn succeeds.
+
+### Strokes drawn during the start-up decode are wiped
+
+As on `main` before the picture store: the restore puts the stored picture up
+after decoding it, over anything drawn on the blank page meanwhile. Either
+hold input until the restore has run or treat such a page as drawn on (which
+the first item above would do).
 
 ## Reversed
 
