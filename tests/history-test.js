@@ -159,16 +159,54 @@ const { finish, isTrue } = require('./expect');
   // Its drawing without the picture: refused, it blocked every entry behind
   // it. Its file is kept - a decode can fail once and work later - and stays
   // with it when the ring moves on.
+  // Its drawing stays where it was drawn: taken for a blank page, it was
+  // reflowed to the screen and saved that way, and sat shrunk in the corner
+  // once the photo decoded again. And Clear still offers to clear it.
   r.unreadable = await page.evaluate(async () => {
     const id = pictures.earlier[0];
-    await dbPut(`file:${id}`, new Blob(['not a picture'], { type: 'image/png' }));
+    const doc = await dbGet(`doc:${id}`);
+    const mark = { type: 'rect', x: 30, y: 20, w: 40, h: 30, rotation: 0, color: '#000000',
+      size: 3, fill: false, id: 900 };
+    await dbPutAll([[`doc:${id}`, { ...doc, shapes: [mark] }],
+      [`file:${id}`, new Blob(['not a picture'], { type: 'image/png' })]]);
     await stepPicture(1);
     const shown = { current: pictures.current === id, hasImage: !!img,
-      toast: document.getElementById('toast').textContent };
+      toast: document.getElementById('toast').textContent,
+      canvasKept: canvas.width === doc.canvasW && canvas.height === doc.canvasH,
+      markKept: shapes[0].x === mark.x && shapes[0].w === mark.w };
+    // With nothing drawn, so only the file can be what Clear offers to clear.
+    const drawn = shapes;
+    shapes = [];
+    showClearOptions();
+    shown.clearOffered = document.getElementById('clearModal').style.display === 'block';
+    closeClearOptions();
+    shapes = drawn;
     await stepPicture(1);
+    const stored = (await dbGet(`doc:${id}`)).shapes[0];
     return { ...shown, movedOn: pictures.current !== id, stillListed: pictures.earlier.includes(id),
-      fileKept: !!(await dbGet(`file:${id}`)) };
+      fileKept: !!(await dbGet(`file:${id}`)), storedMarkKept: stored.x === mark.x && stored.w === mark.w };
   });
+
+  // ---- A store that cannot be read is not written over ----
+  // Read at start-up and left empty when that failed, the list was written
+  // over by the first save, and every picture on it was lost.
+  r.unreadableStore = await page.evaluate(async () => {
+    const before = JSON.stringify(await dbGet('pictures'));
+    const realGet = dbGet;
+    pictures = null;
+    dbGet = key => key === 'pictures' ? Promise.reject(new Error('store unavailable')) : realGet(key);
+    try { await saveSession(); await stepPicture(1); } finally { dbGet = realGet; }
+    const untouched = JSON.stringify(await dbGet('pictures')) === before;
+    // The next turn reads it after all and carries on.
+    await saveSession();
+    return { untouched, readAgain: JSON.stringify(pictures) === before };
+  });
+
+  // ---- A picture whose document is missing comes back as the photo ----
+  await page.evaluate(() => dbPut(`doc:${pictures.current}`, null));
+  await page.reload();
+  await page.waitForTimeout(1200);
+  r.missingDoc = await page.evaluate(() => ({ hasImage: !!img, shapes: shapes.length }));
 
   // ---- Clear everything takes the undo steps with it ----
   r.clearThenUndo = await page.evaluate(async () => {
@@ -383,6 +421,14 @@ const { finish, isTrue } = require('./expect');
     'unreadable.movedOn': isTrue,
     'unreadable.stillListed': isTrue,
     'unreadable.fileKept': isTrue,
+    'unreadable.canvasKept': isTrue,
+    'unreadable.markKept': isTrue,
+    'unreadable.storedMarkKept': isTrue,
+    'unreadable.clearOffered': isTrue,
+    'unreadableStore.untouched': isTrue,
+    'unreadableStore.readAgain': isTrue,
+    'missingDoc.hasImage': isTrue,
+    'missingDoc.shapes': 0,
     'clearThenUndo.stepsBefore': n => n > 0,
     'clearThenUndo.shapes': 0,
     'clearThenUndo.undo': 0,
