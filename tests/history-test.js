@@ -7,7 +7,7 @@ const { finish, isTrue } = require('./expect');
 // enough comes back to where it started. This holds what is kept, what is
 // shown, and that the two never disagree, whatever order things happen in.
 (async () => {
-  const { browser, page, errors } = await open({ device: 'iPhone 13', settle: 400 });
+  const { browser, context, page, errors } = await open({ device: 'iPhone 13', settle: 400 });
   const r = {};
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -190,20 +190,48 @@ const { finish, isTrue } = require('./expect');
   // ---- A store that cannot be read is not written over ----
   // Read at start-up and left empty when that failed, the list was written
   // over by the first save, and every picture on it was lost.
-  r.unreadableStore = await page.evaluate(async () => {
-    const before = JSON.stringify(await dbGet('pictures'));
-    const realGet = dbGet;
-    pictures = null;
-    dbGet = key => key === 'pictures' ? Promise.reject(new Error('store unavailable')) : realGet(key);
-    try { await saveSession(); await stepPicture(1); } finally { dbGet = realGet; }
-    const untouched = JSON.stringify(await dbGet('pictures')) === before;
-    // The next turn reads it after all and carries on.
-    await saveSession();
-    return { untouched, readAgain: JSON.stringify(pictures) === before };
+  // And when the start-up restore fails, the page left on screen is blank,
+  // not the stored picture: a later turn must not save that page over it, or
+  // clear it away, as if it were.
+  await context.addInitScript(() => {
+    if (!sessionStorage.getItem('failPicturesRead')) return;
+    sessionStorage.removeItem('failPicturesRead');
+    const get = IDBObjectStore.prototype.get;
+    let failed = false;
+    IDBObjectStore.prototype.get = function (key) {
+      if (key === 'pictures' && !failed) {
+        failed = true;
+        throw new DOMException('Refused by the test', 'UnknownError');
+      }
+      return get.call(this, key);
+    };
   });
+  const stored = await page.evaluate(async () => {
+    sessionStorage.setItem('failPicturesRead', '1');
+    return { id: pictures.current, doc: JSON.stringify(await dbGet(`doc:${pictures.current}`)) };
+  });
+  await page.reload();
+  await page.waitForTimeout(1200);
+  r.unreadableStore = await page.evaluate(async stored => {
+    // The page on screen is blank: the stored picture did not come up.
+    const blank = !img && shapes.length === 0;
+    shapes.push({ type: 'rect', x: 10, y: 10, w: 40, h: 30, rotation: 0, color: '#000000',
+      size: 3, fill: false, id: newShapeId() });
+    await saveSession();
+    const afterSave = {
+      docUntouched: JSON.stringify(await dbGet(`doc:${stored.id}`)) === stored.doc,
+      oneStepBack: pictures.earlier[0] === stored.id,
+      pageIsItsOwn: !!pictures.current && pictures.current !== stored.id,
+    };
+    await clearEverything();
+    return { blank, ...afterSave, survivesClear: !!(await dbGet(`file:${stored.id}`)) };
+  }, stored);
 
   // ---- A picture whose document is missing comes back as the photo ----
-  await page.evaluate(() => dbPut(`doc:${pictures.current}`, null));
+  await page.evaluate(async () => {
+    await stepPicture(1); // a photo in hand, the stored picture from above
+    await dbPut(`doc:${pictures.current}`, null);
+  });
   await page.reload();
   await page.waitForTimeout(1200);
   r.missingDoc = await page.evaluate(() => ({ hasImage: !!img, shapes: shapes.length }));
@@ -425,8 +453,11 @@ const { finish, isTrue } = require('./expect');
     'unreadable.markKept': isTrue,
     'unreadable.storedMarkKept': isTrue,
     'unreadable.clearOffered': isTrue,
-    'unreadableStore.untouched': isTrue,
-    'unreadableStore.readAgain': isTrue,
+    'unreadableStore.blank': isTrue,
+    'unreadableStore.docUntouched': isTrue,
+    'unreadableStore.oneStepBack': isTrue,
+    'unreadableStore.pageIsItsOwn': isTrue,
+    'unreadableStore.survivesClear': isTrue,
     'missingDoc.hasImage': isTrue,
     'missingDoc.shapes': 0,
     'clearThenUndo.stepsBefore': n => n > 0,

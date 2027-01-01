@@ -2801,13 +2801,22 @@
             return run;
         }
 
-        // Every turn starts here. Read on the first turn that needs it, not
-        // once at start-up: if the store cannot be read, that turn fails and
-        // writes nothing, where writing a list made without it would have
-        // dropped every picture on the real one. The next turn tries again,
-        // a move of the old keys included.
+        async function readPictures() {
+            return (await dbGet('pictures')) || migrateOldKeys();
+        }
+
+        // Every turn starts here. Normally the start-up restore has read the
+        // list already. If it could not, the turn that first needs the list
+        // reads it, or fails and writes nothing - a list made without it would
+        // have dropped every picture on the real one - and the next turn tries
+        // again, a move of the old keys included. Read this late, the picture
+        // it says is in hand is not the one on screen, which is the blank page
+        // the failed restore left: it joins the earlier ones, one step back,
+        // rather than being saved over or cleared as if it were the page.
         async function loadPictures() {
-            if (!pictures) pictures = (await dbGet('pictures')) || await migrateOldKeys();
+            if (pictures) return;
+            const stored = await readPictures();
+            pictures = { current: null, earlier: [stored.current, ...stored.earlier].filter(Boolean) };
         }
 
         // The document as it is stored. The document itself is spread from the
@@ -2862,7 +2871,9 @@
         // Anything half done is finished as Done would - typed words kept, a
         // line in progress drawn, an empty block gone - and the callers swap
         // straight after it without waiting, so nothing drawn can fall between.
-        function leaveCurrent() {
+        // `keep: false` when the picture is being thrown away, as Clear does:
+        // only what it takes to put it back is needed.
+        function leaveCurrent({ keep = true } = {}) {
             if (editingBlock) finishBlockEditing(false);
             if (isDrawingPolyline) finishPolyline();
             cancelGestureInProgress();
@@ -2879,8 +2890,8 @@
                 undo: undoStack,
                 // Kept with a thumbnail for the strip; a picture with nothing
                 // on it is dropped instead.
-                writes: empty
-                    ? (pictures.current ? forgetPicture(pictures.current) : [])
+                writes: !keep ? []
+                    : empty ? (pictures.current ? forgetPicture(pictures.current) : [])
                     : [[`doc:${id}`, doc], [`thumb:${id}`, thumbnail()]],
             };
         }
@@ -3054,17 +3065,22 @@
             updateButtonStates();
         }
 
+        // The only way the picture the list says is in hand reaches the screen:
+        // everything is read first, and the list is taken on only as that
+        // picture goes up, so the two cannot disagree.
         async function restorePictures() {
-            await loadPictures();
-            if (!pictures.current) return;
-            const file = await dbGet(`file:${pictures.current}`);
+            const stored = await readPictures();
+            const id = stored.current;
+            const [file, doc] = id ? await Promise.all([dbGet(`file:${id}`), dbGet(`doc:${id}`)]) : [];
+            const image = await decodeBlob(file);
+            pictures = stored;
             // A picture whose document is missing still comes back as the
             // photo, with nothing drawn on it, rather than as a blank page
             // whose drawing would then be saved against the photo's file.
-            const doc = (await dbGet(`doc:${pictures.current}`)) || (file && emptyDoc());
-            if (!doc) return;
-            applyDoc(doc, await decodeBlob(file), !!file);
-            showToast('Restored your last drawing');
+            if (!doc && !file) return;
+            applyDoc(doc || emptyDoc(), image, !!file);
+            showToast(file && !image ? 'That picture could not be read - its drawing is shown'
+                : 'Restored your last drawing');
         }
 
         // Before every picture had keys of its own, the one in hand was 'doc'
@@ -3431,8 +3447,8 @@
             try {
                 await loadPictures();
                 // Taken like any other change, for putting back if the write
-                // fails; what it would keep is forgotten instead.
-                left = leaveCurrent();
+                // fails; the picture itself is forgotten rather than kept.
+                left = leaveCurrent({ keep: false });
                 const index = { current: null, earlier: pictures.earlier };
                 applyDoc(emptyDoc(), null, false);
                 await dbPutAll([...(pictures.current ? forgetPicture(pictures.current) : []), ['pictures', index]]);
